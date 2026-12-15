@@ -13,4 +13,4 @@ ENV CI=true \
     HEADLESS=true \
     IN_DOCKER=true
 
-CMD ["uv", "run", "pytest", "-m", "not visual"]
+CMD ["uv", "run", "pytest", "-m", "not visual and not quarantine"]

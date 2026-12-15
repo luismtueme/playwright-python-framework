@@ -27,7 +27,7 @@ types:
 	uv run python -m utils.generate_api_types --check
 
 test:
-	HEADLESS=$${HEADLESS:-true} uv run pytest -m "not visual"
+	HEADLESS=$${HEADLESS:-true} uv run pytest -m "not visual and not quarantine"
 
 visual:
 	uv run python -m utils.visual

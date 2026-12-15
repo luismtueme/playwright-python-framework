@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -46,39 +47,24 @@ CheckAccessibility = Callable[..., None]
 PHONE = {"width": 390, "height": 844}
 
 
-def pytest_load_initial_conftests(early_config: pytest.Config, parser: pytest.Parser, args: list[str]) -> None:
-    del early_config, parser
-    if _unit_only(args):
+@pytest.hookimpl(tryfirst=True)
+def pytest_cmdline_main(config: pytest.Config) -> None:
+    """Apply WORKERS before pytest-xdist reads -n. An explicit -n, --dist, or --pdb wins."""
+    option = config.option
+    if getattr(config, "workerinput", None) is not None or _unit_only(config.args):
         return
-    _append(args, "--base-url", app_url(app_config))
-    if not _has_option(args, "--browser"):
-        args.extend(["--browser", app_config.browser])
-    if app_config.device and not _has_option(args, "--device"):
-        args.extend(["--device", app_config.device])
-    if not app_config.headless and "--headed" not in args:
-        args.append("--headed")
-    _append(args, "--tracing", app_config.trace)
-    _append(args, "--video", app_config.video)
-    _append(args, "--screenshot", "only-on-failure")
-    if app_config.retries and not _has_option(args, "--reruns"):
-        args.extend(["--reruns", str(app_config.retries)])
-    if app_config.workers > 1 and not _has_option(args, "-n") and not _has_option(args, "--numprocesses"):
-        args.extend(["-n", str(app_config.workers)])
-    if not _has_option(args, "--timeout"):
-        args.extend(["--timeout", str(max(1, app_config.timeouts.test // 1000)), "--timeout-method", "thread"])
-    if not _has_option(args, "--output"):
-        args.extend(["--output", "test-results"])
+    if option.numprocesses is not None or option.dist != "no" or option.usepdb:
+        return
+    if app_config.workers > 1:
+        option.numprocesses = app_config.workers
 
 
+@pytest.hookimpl(tryfirst=True)  # before pytest-timeout reads its option
 def pytest_configure(config: pytest.Config) -> None:
     global _demo
-    # pytest_load_initial_conftests does not run from a conftest, so TEST_BROWSER
-    # and TEST_DEVICE never become CLI flags on their own. Set them before
-    # collection parametrizes browser_name. An explicit --browser/--device wins.
-    if not config.getoption("--browser"):
-        config.option.browser = [app_config.browser]
-    if app_config.device and not config.getoption("--device"):
-        config.option.device = app_config.device
+    # Also in xdist workers: they parse the command line again and do not inherit options.
+    if not _unit_only(config.args):
+        _apply_settings(config)
     expect.set_options(timeout=app_config.timeouts.expect)
     if not config.option.markexpr:
         suite = os.environ.get("PW_SUITE", "default")
@@ -152,9 +138,7 @@ def browser_context_args(
     auth_states: dict[str, Any],
     browser_name: str,
 ) -> dict[str, Any]:
-    # pytest-playwright's --device flag is the override. TEST_DEVICE is the
-    # fallback: pytest does not call pytest_load_initial_conftests from a
-    # conftest, so the early hook cannot inject --device on its own.
+    # --device wins. TEST_DEVICE is the fallback.
     selected_device = device or app_config.device
     context_args: dict[str, Any] = {}
     if selected_device:
@@ -399,13 +383,37 @@ def _unit_only(args: list[str] | Any) -> bool:
     return all(arg == "unit" or arg.startswith("unit/") or arg.startswith("unit\\") for arg in paths)
 
 
+def _apply_settings(config: pytest.Config) -> None:
+    """Turn config values into pytest options. A flag on the command line always wins.
+
+    This runs in pytest_configure because pytest never calls
+    pytest_load_initial_conftests from a conftest.py.
+    """
+    option = config.option
+    given = [*config.invocation_params.args, *shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))]
+    if not option.browser:
+        option.browser = [app_config.browser]
+    if app_config.device and not option.device:
+        option.device = app_config.device
+    if not app_config.headless:
+        option.headed = True
+    if not _has_option(given, "--tracing"):
+        option.tracing = app_config.trace
+    if not _has_option(given, "--video"):
+        option.video = app_config.video
+    if not _has_option(given, "--screenshot"):
+        option.screenshot = "only-on-failure"
+    if option.reruns is None:
+        option.reruns = app_config.retries
+    if option.timeout is None:
+        option.timeout = app_config.timeouts.test / 1000
+    if option.timeout_method is None:
+        # The signal method cannot interrupt a test that hangs inside Playwright.
+        option.timeout_method = "thread"
+
+
 def _has_option(args: list[str], name: str) -> bool:
     return any(arg == name or arg.startswith(f"{name}=") for arg in args)
-
-
-def _append(args: list[str], name: str, value: str) -> None:
-    if not _has_option(args, name):
-        args.extend([name, value])
 
 
 def _write_report(pytest_config: pytest.Config) -> None:
@@ -426,7 +434,8 @@ def _write_report(pytest_config: pytest.Config) -> None:
             location = getattr(report, "location", None)
             where = ""
             if isinstance(location, tuple) and len(location) >= 2:
-                where = f"{location[0]}:{int(location[1]) + 1}"
+                # A crashed xdist worker reports no line number.
+                where = str(location[0]) if location[1] is None else f"{location[0]}:{int(location[1]) + 1}"
             error = None
             if final == "failed":
                 error = str(getattr(report, "longrepr", ""))
@@ -436,7 +445,7 @@ def _write_report(pytest_config: pytest.Config) -> None:
     add(stats.get("failed", []), "failed")
     add(stats.get("error", []), "failed")
     add(stats.get("skipped", []), "skipped")
-    destination = ROOT / "test-results" / "report.json"
+    destination = ROOT / pytest_config.getoption("--output") / "report.json"
     destination.parent.mkdir(parents=True, exist_ok=True)
     payload = {"stats": {**counts, "duration": round(time.monotonic() - _started, 3)}, "tests": tests}
     destination.write_text(json.dumps(payload, indent=2), encoding="utf-8")

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `TRACE`, `VIDEO`, `RETRIES`, `TEST_TIMEOUT`, `WORKERS`, and `HEADLESS` now take effect. They were set in a hook pytest never calls from a conftest. A command-line flag still wins.
+- Quarantined tests no longer run in the main, burn-in, nightly, or Docker runs, and their results go to `quarantine-results/` instead of replacing the main report.
+- CI uploads the traces, screenshots, and videos of failed tests.
+
 ## 1.0.0
 
 First release of the Python sibling of playwright-typescript-framework.

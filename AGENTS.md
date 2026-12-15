@@ -33,7 +33,7 @@ uv run mypy
 uv run pytest unit
 uv run python -m utils.lint_tests
 uv run python -m utils.generate_api_types --check
-HEADLESS=true uv run pytest -m "not visual"
+HEADLESS=true uv run pytest -m "not visual and not quarantine"
 ```
 
 Visual tests need Docker: `uv run python -m utils.visual`.
