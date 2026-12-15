@@ -73,7 +73,13 @@ jobs:
             exit 0
           fi
           # shellcheck disable=SC2086
-          uv run pytest $files --count 10 --reruns 0 -m "not visual"
+          uv run pytest $files --count 10 --reruns 0 -m "not visual and not quarantine" || code=$?
+          # 5 means every changed test is visual or quarantined, so nothing to repeat.
+          if [ "${code:-0}" -eq 5 ]; then
+            echo "No tests to burn in."
+            exit 0
+          fi
+          exit "${code:-0}"
 
   test-shard:
     name: Tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
@@ -118,7 +124,7 @@ jobs:
       - run: uv sync --frozen
       - run: uv run playwright install --with-deps chromium
       - name: Sharded suite
-        run: uv run pytest tests --splits 4 --group ${{ matrix.shard }} --junitxml=test-results/junit.xml -m "not visual"
+        run: uv run pytest tests --splits 4 --group ${{ matrix.shard }} --junitxml=test-results/junit.xml -m "not visual and not quarantine"
       # Quarantine runs once, on shard 1. A failure is reported and does not fail the shard.
       - name: Run quarantined tests
         if: ${{ !cancelled() && matrix.shard == 1 }}
@@ -133,9 +139,14 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: report-shard-${{ matrix.shard }}
-          path: |
-            test-results/report.json
-            test-results/junit.xml
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        with:
+          name: quarantine-report
+          path: quarantine-results/
           if-no-files-found: ignore
           retention-days: 14
 

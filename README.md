@@ -27,7 +27,7 @@ Leave `BASE_URL` empty. Pytest starts the demo app. Run it yourself with `uv run
 ```bash
 uv run pytest                  # unit tests and the suite, visual and quarantine excluded
 uv run pytest -m smoke         # critical path
-uv run pytest -m "not visual"  # everything except screenshots
+uv run pytest -m "not visual and not quarantine"  # everything except screenshots and quarantine
 uv run pytest unit             # framework unit tests
 make test
 ```
@@ -44,7 +44,7 @@ That starts MySQL 8.4 and runs the suite, including the `db` tests.
 
 ## Reports
 
-Pytest writes `test-results/`. A failure keeps a trace, a screenshot, and a video. `test-results/report.json` is a short machine-readable summary, and `utils/pr_summary.py` turns it into the pull-request comment.
+Pytest writes `test-results/`, and quarantine runs write `quarantine-results/`. A failure keeps a trace, a screenshot, and a video. `test-results/report.json` is a short machine-readable summary, and `utils/pr_summary.py` turns it into the pull-request comment.
 
 ## Project map
 
